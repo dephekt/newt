@@ -30,6 +30,11 @@ func (n *Newt) applyWgData(jsonData []byte) error {
 	if err := json.Unmarshal(jsonData, &wgData); err != nil {
 		return err
 	}
+	if wgData.PresharedKey != "" {
+		if _, err := wgtypes.ParseKey(wgData.PresharedKey); err != nil {
+			return fmt.Errorf("invalid preshared key: %w", err)
+		}
+	}
 	n.wgData = wgData
 	return nil
 }
@@ -75,7 +80,7 @@ func (n *Newt) handleConnect(ctx context.Context, msg websocket.WSMessage) {
 	}
 
 	if err := n.applyWgData(jsonData); err != nil {
-		logger.Info("Error unmarshaling target data: %v", err)
+		logger.Error("Error applying registration data: %v", err)
 		regResult = "failure"
 		return
 	}
@@ -153,13 +158,11 @@ func (n *Newt) handleConnect(ctx context.Context, msg websocket.WSMessage) {
 		regResult = "failure"
 		return
 	}
-	if n.wgData.PresharedKey != "" {
-		logger.Info("WireGuard preshared key applied to the main tunnel")
-	}
-
 	if err = n.dev.IpcSet(wgConfig); err != nil {
 		logger.Error("Failed to configure WireGuard device: %v", err)
 		regResult = "failure"
+	} else if n.wgData.PresharedKey != "" {
+		logger.Info("WireGuard preshared key applied to the main tunnel")
 	}
 
 	if err = n.dev.Up(); err != nil {

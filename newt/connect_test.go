@@ -66,3 +66,25 @@ func TestRedactPresharedKey(t *testing.T) {
 		t.Error("redaction added a key")
 	}
 }
+
+func TestApplyWgDataRejectsInvalidPresharedKey(t *testing.T) {
+	psk, err := wgtypes.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var n Newt
+	if err := n.applyWgData([]byte(`{"tunnelIP":"100.89.128.4","presharedKey":"not-a-key"}`)); err == nil {
+		t.Fatal("invalid preshared key accepted")
+	}
+	if n.wgData.TunnelIP != "" {
+		t.Error("wgData was replaced despite the invalid key")
+	}
+
+	if err := n.applyWgData([]byte(`{"tunnelIP":"100.89.128.4","presharedKey":"` + psk.String() + `"}`)); err != nil {
+		t.Fatalf("valid preshared key rejected: %v", err)
+	}
+	if n.wgData.PresharedKey != psk.String() {
+		t.Error("preshared key not stored")
+	}
+}
