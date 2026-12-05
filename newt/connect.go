@@ -391,3 +391,12 @@ func (n *Newt) kemPresharedKey() *wgtypes.Key {
 	}
 	return &exchange.presharedKey
 }
+
+// tunnelKemKeyID names the exit node KEM key the running tunnel's preshared key came from,
+// or "" when the tunnel has none. Pangolin compares it with the exit node's current key.
+func (n *Newt) tunnelKemKeyID() string {
+	if !n.connected || !n.wgData.KemPresharedKey {
+		return ""
+	}
+	return n.kemExchanges[n.wgData.ExitNodeId].kemKeyID
+}

@@ -13,6 +13,7 @@ import (
 
 type kemExchange struct {
 	presharedKey wgtypes.Key
+	kemKeyID     string
 }
 
 // kemCiphertext is sent with newt/wg/register. KemKeyID lets Pangolin drop a ciphertext
@@ -53,10 +54,11 @@ func encapsulateForExitNodes(nodes []exitnode.ExitNode) (map[int]kemExchange, []
 			logger.Warn("Unexpected KEM shared key for exit node %d: %v", node.ID, err)
 			continue
 		}
-		exchanges[node.ID] = kemExchange{presharedKey: psk}
+		keyID := kemKeyID(keyBytes)
+		exchanges[node.ID] = kemExchange{presharedKey: psk, kemKeyID: keyID}
 		ciphertexts = append(ciphertexts, kemCiphertext{
 			ExitNodeID: node.ID,
-			KemKeyID:   kemKeyID(keyBytes),
+			KemKeyID:   keyID,
 			Ciphertext: base64.StdEncoding.EncodeToString(ciphertext),
 		})
 	}

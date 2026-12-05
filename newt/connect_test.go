@@ -49,7 +49,7 @@ func TestEncapsulateForExitNodes(t *testing.T) {
 		t.Fatalf("got %d exchanges and %d ciphertexts, want 1 each", len(exchanges), len(ciphertexts))
 	}
 	ct := ciphertexts[0]
-	if ct.ExitNodeID != 1 || ct.KemKeyID != kemKeyID(ekBytes) {
+	if ct.ExitNodeID != 1 || ct.KemKeyID != kemKeyID(ekBytes) || exchanges[1].kemKeyID != ct.KemKeyID {
 		t.Fatalf("unexpected ciphertext entry %+v", ct)
 	}
 	raw, err := base64.StdEncoding.DecodeString(ct.Ciphertext)
@@ -89,5 +89,22 @@ func TestKemPresharedKey(t *testing.T) {
 	n.wgData = WgData{ExitNodeId: 2, KemPresharedKey: true}
 	if n.kemPresharedKey() != nil {
 		t.Error("key returned for an exit node without an exchange")
+	}
+}
+
+func TestTunnelKemKeyID(t *testing.T) {
+	n := &Newt{kemExchanges: map[int]kemExchange{1: {kemKeyID: "abc"}}}
+
+	n.wgData = WgData{ExitNodeId: 1, KemPresharedKey: true}
+	if got := n.tunnelKemKeyID(); got != "" {
+		t.Errorf("reported %q before the tunnel was up", got)
+	}
+	n.connected = true
+	if got := n.tunnelKemKeyID(); got != "abc" {
+		t.Errorf("got %q, want the key ID of the chosen exit node", got)
+	}
+	n.wgData = WgData{ExitNodeId: 1}
+	if got := n.tunnelKemKeyID(); got != "" {
+		t.Errorf("reported %q for a tunnel without a preshared key", got)
 	}
 }

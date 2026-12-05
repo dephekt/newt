@@ -929,6 +929,7 @@ func (n *Newt) registerHandlers(ctx context.Context) {
 			"agentVersion":        n.config.AgentVersion,
 			"backwardsCompatible": true,
 			"chainId":             bcChainId,
+			"tunnelKemKeyId":      n.tunnelKemKeyID(),
 		}); err != nil {
 			logger.Error("Failed to send registration message: %v", err)
 			return err
