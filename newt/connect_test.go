@@ -1,10 +1,14 @@
 package newt
 
 import (
+	"bytes"
+	"crypto/mlkem"
+	"encoding/base64"
 	"encoding/hex"
 	"strings"
 	"testing"
 
+	"github.com/fosrl/newt/exitnode"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
@@ -17,74 +21,73 @@ func TestMainTunnelConfigPresharedKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	base := WgData{PublicKey: priv.PublicKey().String(), ServerIP: "100.89.128.1"}
+	data := WgData{PublicKey: priv.PublicKey().String(), ServerIP: "100.89.128.1"}
 
-	without, err := mainTunnelConfig(priv, base, "192.0.2.1:51820")
-	if err != nil {
-		t.Fatal(err)
+	if got := mainTunnelConfig(priv, data, "192.0.2.1:51820", nil); strings.Contains(got, "preshared_key=") {
+		t.Errorf("config without a key sets preshared_key:\n%s", got)
 	}
-	if strings.Contains(without, "preshared_key=") {
-		t.Errorf("config without a key sets preshared_key:\n%s", without)
-	}
-
-	withKey := base
-	withKey.PresharedKey = psk.String()
-	with, err := mainTunnelConfig(priv, withKey, "192.0.2.1:51820")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasSuffix(with, "\npreshared_key="+hex.EncodeToString(psk[:])) {
-		t.Errorf("config does not end with the hex preshared key:\n%s", with)
-	}
-
-	invalid := base
-	invalid.PresharedKey = "not-a-key"
-	if _, err := mainTunnelConfig(priv, invalid, "192.0.2.1:51820"); err == nil {
-		t.Error("invalid preshared key accepted")
+	if got := mainTunnelConfig(priv, data, "192.0.2.1:51820", &psk); !strings.HasSuffix(got, "\npreshared_key="+hex.EncodeToString(psk[:])) {
+		t.Errorf("config does not end with the hex preshared key:\n%s", got)
 	}
 }
 
-func TestRedactPresharedKey(t *testing.T) {
-	data := map[string]interface{}{"presharedKey": "secret", "tunnelIP": "100.89.128.4"}
-
-	redacted, ok := redactPresharedKey(data).(map[string]interface{})
-	if !ok {
-		t.Fatal("redacted data is not a map")
+func TestEncapsulateForExitNodes(t *testing.T) {
+	dk, err := mlkem.GenerateKey768()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if redacted["presharedKey"] == "secret" {
-		t.Error("preshared key not redacted")
-	}
-	if redacted["tunnelIP"] != "100.89.128.4" {
-		t.Error("other fields changed")
-	}
-	if data["presharedKey"] != "secret" {
-		t.Error("input map was modified")
+	ekBytes := dk.EncapsulationKey().Bytes()
+	nodes := []exitnode.ExitNode{
+		{ID: 1, KemPublicKey: base64.StdEncoding.EncodeToString(ekBytes)},
+		{ID: 2},
+		{ID: 3, KemPublicKey: "not-a-key"},
 	}
 
-	other := map[string]interface{}{"tunnelIP": "100.89.128.4"}
-	if got := redactPresharedKey(other).(map[string]interface{}); got["presharedKey"] != nil {
-		t.Error("redaction added a key")
+	exchanges, ciphertexts := encapsulateForExitNodes(nodes)
+
+	if len(exchanges) != 1 || len(ciphertexts) != 1 {
+		t.Fatalf("got %d exchanges and %d ciphertexts, want 1 each", len(exchanges), len(ciphertexts))
+	}
+	ct := ciphertexts[0]
+	if ct.ExitNodeID != 1 || ct.KemKeyID != kemKeyID(ekBytes) {
+		t.Fatalf("unexpected ciphertext entry %+v", ct)
+	}
+	raw, err := base64.StdEncoding.DecodeString(ct.Ciphertext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared, err := dk.Decapsulate(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	psk := exchanges[1].presharedKey
+	if !bytes.Equal(psk[:], shared) {
+		t.Fatal("Newt's preshared key does not match what Gerbil decapsulates")
+	}
+
+	again, _ := encapsulateForExitNodes(nodes)
+	if again[1].presharedKey == psk {
+		t.Error("a new exchange reused the previous preshared key")
 	}
 }
 
-func TestApplyWgDataRejectsInvalidPresharedKey(t *testing.T) {
+func TestKemPresharedKey(t *testing.T) {
 	psk, err := wgtypes.GenerateKey()
 	if err != nil {
 		t.Fatal(err)
 	}
+	n := &Newt{kemExchanges: map[int]kemExchange{1: {presharedKey: psk}}}
 
-	var n Newt
-	if err := n.applyWgData([]byte(`{"tunnelIP":"100.89.128.4","presharedKey":"not-a-key"}`)); err == nil {
-		t.Fatal("invalid preshared key accepted")
+	n.wgData = WgData{ExitNodeId: 1}
+	if n.kemPresharedKey() != nil {
+		t.Error("key used without kemPresharedKey")
 	}
-	if n.wgData.TunnelIP != "" {
-		t.Error("wgData was replaced despite the invalid key")
+	n.wgData = WgData{ExitNodeId: 1, KemPresharedKey: true}
+	if got := n.kemPresharedKey(); got == nil || *got != psk {
+		t.Error("key for the chosen exit node not used")
 	}
-
-	if err := n.applyWgData([]byte(`{"tunnelIP":"100.89.128.4","presharedKey":"` + psk.String() + `"}`)); err != nil {
-		t.Fatalf("valid preshared key rejected: %v", err)
-	}
-	if n.wgData.PresharedKey != psk.String() {
-		t.Error("preshared key not stored")
+	n.wgData = WgData{ExitNodeId: 2, KemPresharedKey: true}
+	if n.kemPresharedKey() != nil {
+		t.Error("key returned for an exit node without an exchange")
 	}
 }

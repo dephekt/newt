@@ -167,16 +167,19 @@ func (n *Newt) registerHandlers(ctx context.Context) {
 
 		pingResults := exitnode.PingExitNodes(exitNodes, n.config.PreferEndpoint, n.connected)
 
+		var kemCiphertexts []kemCiphertext
+		n.kemExchanges, kemCiphertexts = encapsulateForExitNodes(exitNodes)
+
 		chainId := generateChainId()
 		n.pendingRegisterChainId = chainId
 		n.stopFunc = n.client.SendMessageInterval(topicWGRegister, map[string]interface{}{
-			"publicKey":            n.publicKey.String(),
-			"pingResults":          pingResults,
-			"newtVersion":          n.config.Version,
-			"agent":                n.config.Agent,
-			"agentVersion":         n.config.AgentVersion,
-			"chainId":              chainId,
-			"supportsPresharedKey": true,
+			"publicKey":      n.publicKey.String(),
+			"pingResults":    pingResults,
+			"newtVersion":    n.config.Version,
+			"agent":          n.config.Agent,
+			"agentVersion":   n.config.AgentVersion,
+			"chainId":        chainId,
+			"kemCiphertexts": kemCiphertexts,
 		}, 2*time.Second)
 
 		logger.Debug("Sent exit node ping results to cloud for selection: pingResults=%+v", pingResults)
@@ -920,13 +923,12 @@ func (n *Newt) registerHandlers(ctx context.Context) {
 		// registrations with newt/wg/connect. Do not replace the chain ID of
 		// the real registration while its response may already be in flight.
 		if err := n.client.SendMessage(topicWGRegister, map[string]interface{}{
-			"publicKey":            n.publicKey.String(),
-			"newtVersion":          n.config.Version,
-			"agent":                n.config.Agent,
-			"agentVersion":         n.config.AgentVersion,
-			"backwardsCompatible":  true,
-			"chainId":              bcChainId,
-			"supportsPresharedKey": true,
+			"publicKey":           n.publicKey.String(),
+			"newtVersion":         n.config.Version,
+			"agent":               n.config.Agent,
+			"agentVersion":        n.config.AgentVersion,
+			"backwardsCompatible": true,
+			"chainId":             bcChainId,
 		}); err != nil {
 			logger.Error("Failed to send registration message: %v", err)
 			return err

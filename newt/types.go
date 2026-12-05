@@ -26,7 +26,8 @@ type WgData struct {
 	BrowserGatewayTargets []BrowserGatewayTarget `json:"browserGatewayTargets"`
 	RemoteExitNodeSubnets []string               `json:"remoteExitNodeSubnets"`
 	ChainId               string                 `json:"chainId"`
-	PresharedKey          string                 `json:"presharedKey,omitempty"`
+	ExitNodeId            int                    `json:"exitNodeId,omitempty"`
+	KemPresharedKey       bool                   `json:"kemPresharedKey,omitempty"`
 }
 
 type TargetsByType struct {

@@ -27,6 +27,8 @@ import (
 
 // Newt holds all runtime state for a newt tunnel instance.
 type Newt struct {
+	kemExchanges map[int]kemExchange
+
 	config      Config
 	client      *websocket.Client
 	privateKey  wgtypes.Key

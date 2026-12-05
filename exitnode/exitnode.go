@@ -26,6 +26,7 @@ type ExitNode struct {
 	Endpoint               string  `json:"endpoint"`
 	Weight                 float64 `json:"weight"`
 	WasPreviouslyConnected bool    `json:"wasPreviouslyConnected"`
+	KemPublicKey           string  `json:"kemPublicKey,omitempty"`
 }
 
 // ExitNodePingResult is the measured latency (or error) for one exit node,

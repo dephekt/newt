@@ -30,11 +30,6 @@ func (n *Newt) applyWgData(jsonData []byte) error {
 	if err := json.Unmarshal(jsonData, &wgData); err != nil {
 		return err
 	}
-	if wgData.PresharedKey != "" {
-		if _, err := wgtypes.ParseKey(wgData.PresharedKey); err != nil {
-			return fmt.Errorf("invalid preshared key: %w", err)
-		}
-	}
 	n.wgData = wgData
 	return nil
 }
@@ -70,7 +65,7 @@ func (n *Newt) handleConnect(ctx context.Context, msg websocket.WSMessage) {
 		n.connected = false
 	}
 
-	logger.Debug("Received registration message data: %+v", redactPresharedKey(msg.Data))
+	logger.Debug("Received registration message data: %+v", msg.Data)
 
 	jsonData, err := json.Marshal(msg.Data)
 	if err != nil {
@@ -85,7 +80,7 @@ func (n *Newt) handleConnect(ctx context.Context, msg websocket.WSMessage) {
 		return
 	}
 
-	logger.Debug(fmtReceivedMsg, websocket.WSMessage{Type: msg.Type, Data: redactPresharedKey(msg.Data), ConfigVersion: msg.ConfigVersion})
+	logger.Debug(fmtReceivedMsg, msg)
 
 	if n.config.UseNativeMainInterface {
 		mainIfName := n.config.NativeMainInterfaceName
@@ -152,16 +147,12 @@ func (n *Newt) handleConnect(ctx context.Context, msg websocket.WSMessage) {
 
 	n.clientsHandleNewtConnection(n.wgData.PublicKey, resolvedEndpoint, relayPort)
 
-	wgConfig, err := mainTunnelConfig(n.privateKey, n.wgData, resolvedEndpoint)
-	if err != nil {
-		logger.Error("Failed to build WireGuard configuration: %v", err)
-		regResult = "failure"
-		return
-	}
+	presharedKey := n.kemPresharedKey()
+	wgConfig := mainTunnelConfig(n.privateKey, n.wgData, resolvedEndpoint, presharedKey)
 	if err = n.dev.IpcSet(wgConfig); err != nil {
 		logger.Error("Failed to configure WireGuard device: %v", err)
 		regResult = "failure"
-	} else if n.wgData.PresharedKey != "" {
+	} else if presharedKey != nil {
 		logger.Info("WireGuard preshared key applied to the main tunnel")
 	}
 
@@ -371,36 +362,32 @@ func toBrowserGatewayTargets(targets []BrowserGatewayTarget) []browsergateway.Ta
 	return bgTargets
 }
 
-func mainTunnelConfig(privateKey wgtypes.Key, wgData WgData, endpoint string) (string, error) {
+func mainTunnelConfig(privateKey wgtypes.Key, wgData WgData, endpoint string, presharedKey *wgtypes.Key) string {
 	config := fmt.Sprintf(`private_key=%s
 public_key=%s
 allowed_ip=%s/32
 endpoint=%s
 persistent_keepalive_interval=5`, util.FixKey(privateKey.String()), util.FixKey(wgData.PublicKey), wgData.ServerIP, endpoint)
 
-	if wgData.PresharedKey != "" {
-		psk, err := wgtypes.ParseKey(wgData.PresharedKey)
-		if err != nil {
-			return "", fmt.Errorf("invalid preshared key: %w", err)
-		}
-		config += "\npreshared_key=" + hex.EncodeToString(psk[:])
+	if presharedKey != nil {
+		config += "\npreshared_key=" + hex.EncodeToString(presharedKey[:])
 	}
 
-	return config, nil
+	return config
 }
 
-func redactPresharedKey(data interface{}) interface{} {
-	m, ok := data.(map[string]interface{})
+// kemPresharedKey returns the key this Newt encapsulated for the exit node Pangolin chose,
+// when Pangolin says that exit node's Gerbil now holds it.
+func (n *Newt) kemPresharedKey() *wgtypes.Key {
+	if !n.wgData.KemPresharedKey {
+		return nil
+	}
+	exchange, ok := n.kemExchanges[n.wgData.ExitNodeId]
 	if !ok {
-		return data
+		// Gerbil now expects a key this Newt never derived, so the handshake fails until the
+		// ping monitor re-registers with a fresh exchange.
+		logger.Error("Pangolin expects a preshared key for exit node %d, but none was encapsulated for it", n.wgData.ExitNodeId)
+		return nil
 	}
-	if _, ok := m["presharedKey"]; !ok {
-		return data
-	}
-	redacted := make(map[string]interface{}, len(m))
-	for k, v := range m {
-		redacted[k] = v
-	}
-	redacted["presharedKey"] = "[redacted]"
-	return redacted
+	return &exchange.presharedKey
 }
