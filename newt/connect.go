@@ -2,6 +2,7 @@ package newt
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -21,6 +22,7 @@ import (
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
 	wtun "golang.zx2c4.com/wireguard/tun"
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
 func (n *Newt) applyWgData(jsonData []byte) error {
@@ -63,7 +65,7 @@ func (n *Newt) handleConnect(ctx context.Context, msg websocket.WSMessage) {
 		n.connected = false
 	}
 
-	logger.Debug("Received registration message data: %+v", msg.Data)
+	logger.Debug("Received registration message data: %+v", redactPresharedKey(msg.Data))
 
 	jsonData, err := json.Marshal(msg.Data)
 	if err != nil {
@@ -78,7 +80,7 @@ func (n *Newt) handleConnect(ctx context.Context, msg websocket.WSMessage) {
 		return
 	}
 
-	logger.Debug(fmtReceivedMsg, msg)
+	logger.Debug(fmtReceivedMsg, websocket.WSMessage{Type: msg.Type, Data: redactPresharedKey(msg.Data), ConfigVersion: msg.ConfigVersion})
 
 	if n.config.UseNativeMainInterface {
 		mainIfName := n.config.NativeMainInterfaceName
@@ -145,11 +147,15 @@ func (n *Newt) handleConnect(ctx context.Context, msg websocket.WSMessage) {
 
 	n.clientsHandleNewtConnection(n.wgData.PublicKey, resolvedEndpoint, relayPort)
 
-	wgConfig := fmt.Sprintf(`private_key=%s
-public_key=%s
-allowed_ip=%s/32
-endpoint=%s
-persistent_keepalive_interval=5`, util.FixKey(n.privateKey.String()), util.FixKey(n.wgData.PublicKey), n.wgData.ServerIP, resolvedEndpoint)
+	wgConfig, err := mainTunnelConfig(n.privateKey, n.wgData, resolvedEndpoint)
+	if err != nil {
+		logger.Error("Failed to build WireGuard configuration: %v", err)
+		regResult = "failure"
+		return
+	}
+	if n.wgData.PresharedKey != "" {
+		logger.Info("WireGuard preshared key applied to the main tunnel")
+	}
 
 	if err = n.dev.IpcSet(wgConfig); err != nil {
 		logger.Error("Failed to configure WireGuard device: %v", err)
@@ -360,4 +366,38 @@ func toBrowserGatewayTargets(targets []BrowserGatewayTarget) []browsergateway.Ta
 		})
 	}
 	return bgTargets
+}
+
+func mainTunnelConfig(privateKey wgtypes.Key, wgData WgData, endpoint string) (string, error) {
+	config := fmt.Sprintf(`private_key=%s
+public_key=%s
+allowed_ip=%s/32
+endpoint=%s
+persistent_keepalive_interval=5`, util.FixKey(privateKey.String()), util.FixKey(wgData.PublicKey), wgData.ServerIP, endpoint)
+
+	if wgData.PresharedKey != "" {
+		psk, err := wgtypes.ParseKey(wgData.PresharedKey)
+		if err != nil {
+			return "", fmt.Errorf("invalid preshared key: %w", err)
+		}
+		config += "\npreshared_key=" + hex.EncodeToString(psk[:])
+	}
+
+	return config, nil
+}
+
+func redactPresharedKey(data interface{}) interface{} {
+	m, ok := data.(map[string]interface{})
+	if !ok {
+		return data
+	}
+	if _, ok := m["presharedKey"]; !ok {
+		return data
+	}
+	redacted := make(map[string]interface{}, len(m))
+	for k, v := range m {
+		redacted[k] = v
+	}
+	redacted["presharedKey"] = "[redacted]"
+	return redacted
 }
