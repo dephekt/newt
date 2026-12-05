@@ -167,15 +167,19 @@ func (n *Newt) registerHandlers(ctx context.Context) {
 
 		pingResults := exitnode.PingExitNodes(exitNodes, n.config.PreferEndpoint, n.connected)
 
+		var kemCiphertexts []kemCiphertext
+		n.kemExchanges, kemCiphertexts = encapsulateForExitNodes(exitNodes)
+
 		chainId := generateChainId()
 		n.pendingRegisterChainId = chainId
 		n.stopFunc = n.client.SendMessageInterval(topicWGRegister, map[string]interface{}{
-			"publicKey":    n.publicKey.String(),
-			"pingResults":  pingResults,
-			"newtVersion":  n.config.Version,
-			"agent":        n.config.Agent,
-			"agentVersion": n.config.AgentVersion,
-			"chainId":      chainId,
+			"publicKey":      n.publicKey.String(),
+			"pingResults":    pingResults,
+			"newtVersion":    n.config.Version,
+			"agent":          n.config.Agent,
+			"agentVersion":   n.config.AgentVersion,
+			"chainId":        chainId,
+			"kemCiphertexts": kemCiphertexts,
 		}, 2*time.Second)
 
 		logger.Debug("Sent exit node ping results to cloud for selection: pingResults=%+v", pingResults)
@@ -925,6 +929,7 @@ func (n *Newt) registerHandlers(ctx context.Context) {
 			"agentVersion":        n.config.AgentVersion,
 			"backwardsCompatible": true,
 			"chainId":             bcChainId,
+			"tunnelKemKeyId":      n.tunnelKemKeyID(),
 		}); err != nil {
 			logger.Error("Failed to send registration message: %v", err)
 			return err
